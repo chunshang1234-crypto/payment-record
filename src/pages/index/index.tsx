@@ -1,11 +1,11 @@
 import { View, Text, Image } from '@tarojs/components';
 import Taro from '@tarojs/taro';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Network } from '@/network';
-import { Upload, CircleCheck, Plus, Trash2 } from 'lucide-react-taro';
+import { Upload, CircleCheck, Plus, Trash2, Eye, CircleAlert } from 'lucide-react-taro';
 
 interface ImageItem {
   tempFilePath: string;
@@ -21,6 +21,16 @@ interface TodaySummary {
   count: number;
 }
 
+interface PaymentRecord {
+  id: string;
+  收款码: string;
+  日期: string;
+  金额: number;
+  商户单号?: string;
+  imageUrl: string;
+  createdAt: string;
+}
+
 const IndexPage = () => {
   const [images, setImages] = useState<ImageItem[]>([]);
   const [isUploading, setIsUploading] = useState(false);
@@ -32,6 +42,13 @@ const IndexPage = () => {
     total: 0,
     count: 0,
   });
+  const [todayRecords, setTodayRecords] = useState<PaymentRecord[]>([]);
+  const [showRecords, setShowRecords] = useState(false);
+
+  useEffect(() => {
+    fetchTodaySummary();
+    fetchTodayRecords();
+  }, []);
 
   // 选择图片
   const handleChooseImage = async () => {
@@ -62,7 +79,7 @@ const IndexPage = () => {
     setImages(newImages);
   };
 
-  // 删除图片
+  // 删除图片（未上传前）
   const handleDeleteImage = (index: number) => {
     const newImages = images.filter((_, i) => i !== index);
     setImages(newImages);
@@ -80,8 +97,10 @@ const IndexPage = () => {
     setIsUploading(true);
 
     try {
+      let duplicateCount = 0;
+      let successCount = 0;
+
       // 逐个上传图片
-      const uploadResults: any[] = [];
       for (const img of selectedImages) {
         const res = await Network.uploadFile({
           url: '/api/payment/upload',
@@ -90,16 +109,36 @@ const IndexPage = () => {
         });
 
         console.log('上传结果:', res.data);
-        uploadResults.push(res.data);
+
+        // 解析响应数据
+        const result = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+
+        // 检查是否是重复记录
+        if (result?.data?.duplicate) {
+          duplicateCount++;
+          console.log('跳过重复记录:', result.data.merchantOrderNo);
+        } else {
+          successCount++;
+        }
       }
 
       // 清空已上传的图片
       setImages(images.filter((img) => !img.selected));
 
-      // 刷新今日汇总
+      // 刷新今日汇总和记录
       await fetchTodaySummary();
+      await fetchTodayRecords();
 
-      Taro.showToast({ title: '上传成功', icon: 'success' });
+      // 显示结果提示
+      if (duplicateCount > 0) {
+        Taro.showToast({
+          title: `成功${successCount}张，跳过${duplicateCount}张重复`,
+          icon: 'none',
+          duration: 3000,
+        });
+      } else {
+        Taro.showToast({ title: '上传成功', icon: 'success' });
+      }
     } catch (error) {
       console.error('上传失败', error);
       Taro.showToast({ title: '上传失败，请重试', icon: 'none' });
@@ -123,6 +162,71 @@ const IndexPage = () => {
       }
     } catch (error) {
       console.error('获取今日汇总失败', error);
+    }
+  };
+
+  // 获取今日所有记录
+  const fetchTodayRecords = async () => {
+    try {
+      const res = await Network.request({
+        url: '/api/payment/today-records',
+        method: 'GET',
+      });
+
+      console.log('今日记录:', res.data);
+
+      if (res.data && res.data.data) {
+        setTodayRecords(res.data.data);
+      }
+    } catch (error) {
+      console.error('获取今日记录失败', error);
+    }
+  };
+
+  // 删除已上传的记录
+  const handleDeleteRecord = async (id: string) => {
+    try {
+      const res = await Taro.showModal({
+        title: '确认删除',
+        content: '确定要删除这条记录吗？删除后不可恢复。',
+      });
+
+      if (res.confirm) {
+        await Network.request({
+          url: `/api/payment/record/${id}`,
+          method: 'DELETE',
+        });
+
+        Taro.showToast({ title: '删除成功', icon: 'success' });
+
+        // 刷新数据
+        await fetchTodaySummary();
+        await fetchTodayRecords();
+      }
+    } catch (error) {
+      console.error('删除失败', error);
+      Taro.showToast({ title: '删除失败', icon: 'none' });
+    }
+  };
+
+  // 查看图片
+  const handleViewImage = async (id: string) => {
+    try {
+      const res = await Network.request({
+        url: `/api/payment/record/${id}`,
+        method: 'GET',
+      });
+
+      if (res.data?.data?.imageUrl) {
+        // 预览图片
+        Taro.previewImage({
+          urls: [res.data.data.imageUrl],
+          current: res.data.data.imageUrl,
+        });
+      }
+    } catch (error) {
+      console.error('获取图片失败', error);
+      Taro.showToast({ title: '无法查看图片', icon: 'none' });
     }
   };
 
@@ -204,6 +308,87 @@ const IndexPage = () => {
               {isUploading ? '正在识别并上传...' : '开始识别并上传'}
             </Text>
           </Button>
+
+          {/* 提示信息 */}
+          <View className="mt-2 flex items-center gap-1">
+            <CircleAlert size={14} color="#8c8c8c" />
+            <Text className="block text-xs text-gray-500">
+              系统会自动识别商户单号，重复的记录将跳过
+            </Text>
+          </View>
+        </CardContent>
+      </Card>
+
+      {/* 今日已上传记录 */}
+      <Card className="mb-4">
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center justify-between">
+            <Text className="block text-lg font-semibold">📷 今日已上传记录</Text>
+            <Badge className="bg-blue-100 text-blue-600">{todayRecords.length}条</Badge>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {/* 展开/收起按钮 */}
+          <Button
+            className="w-full bg-gray-100 text-gray-700 mb-3"
+            onClick={() => setShowRecords(!showRecords)}
+          >
+            <Text className="block text-sm font-medium">
+              {showRecords ? '收起记录' : '展开查看'}
+            </Text>
+          </Button>
+
+          {/* 记录列表 */}
+          {showRecords && todayRecords.length > 0 && (
+            <View className="space-y-2">
+              {todayRecords.map((record) => (
+                <View
+                  key={record.id}
+                  className="flex items-center justify-between bg-gray-50 rounded-lg p-3"
+                >
+                  {/* 左侧信息 */}
+                  <View className="flex-1">
+                    <View className="flex items-center gap-2 mb-1">
+                      <Badge className="bg-blue-100 text-blue-600">{record.收款码}</Badge>
+                      <Text className="block text-sm text-gray-500">{record.日期}</Text>
+                    </View>
+                    <Text className="block text-base font-semibold text-blue-500">
+                      ¥{record.金额.toFixed(2)}
+                    </Text>
+                    {record.商户单号 && (
+                      <Text className="block text-xs text-gray-400 mt-1">
+                        单号: {record.商户单号}
+                      </Text>
+                    )}
+                  </View>
+
+                  {/* 右侧操作 */}
+                  <View className="flex items-center gap-2">
+                    {/* 查看图片 */}
+                    <View
+                      className="bg-blue-100 rounded-lg p-2"
+                      onClick={() => handleViewImage(record.id)}
+                    >
+                      <Eye size={18} color="#1890ff" />
+                    </View>
+                    {/* 删除 */}
+                    <View
+                      className="bg-red-100 rounded-lg p-2"
+                      onClick={() => handleDeleteRecord(record.id)}
+                    >
+                      <Trash2 size={18} color="#ff4d4f" />
+                    </View>
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
+
+          {showRecords && todayRecords.length === 0 && (
+            <View className="flex items-center justify-center py-8">
+              <Text className="block text-sm text-gray-400">今日暂无记录</Text>
+            </View>
+          )}
         </CardContent>
       </Card>
 

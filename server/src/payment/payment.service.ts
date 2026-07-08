@@ -6,6 +6,7 @@ export interface PaymentRecord {
   收款码: string;
   日期: string;
   金额: number;
+  商户单号?: string; // 新增：商户单号
   imageUrl: string;
   imageKey: string;
   createdAt: Date;
@@ -54,12 +55,24 @@ export class PaymentService {
 
     console.log('AI识别结果:', recognitionResult);
 
-    // 4. 存储记录
+    // 4. 检查商户单号是否重复
+    const merchantOrderNo = recognitionResult.商户单号;
+    if (merchantOrderNo && this.records.some(r => r.商户单号 === merchantOrderNo)) {
+      console.log('商户单号重复，跳过存储:', merchantOrderNo);
+      return {
+        duplicate: true,
+        merchantOrderNo,
+        message: '该商户单号已存在，跳过重复记录',
+      };
+    }
+
+    // 5. 存储记录
     const record: PaymentRecord = {
       id: `${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
       收款码: recognitionResult.收款码,
       日期: recognitionResult.日期,
       金额: recognitionResult.金额,
+      商户单号: merchantOrderNo,
       imageUrl,
       imageKey: fileKey,
       createdAt: new Date(),
@@ -67,7 +80,7 @@ export class PaymentService {
 
     this.records.push(record);
 
-    return record;
+    return { duplicate: false, record };
   }
 
   /**
@@ -81,7 +94,7 @@ export class PaymentService {
           content: [
             {
               type: 'text',
-              text: '请识别这张收款截图，提取以下信息：收款码名称（收款码A/B/C/D）、交易日期（YYYY-MM-DD格式）、刷卡金额（数字）。请以JSON格式返回：{"收款码":"收款码A","日期":"2024-01-15","金额":500.00}',
+              text: '请识别这张收款截图，提取以下信息：收款码名称（收款码A/B/C/D）、交易日期（YYYY-MM-DD格式）、刷卡金额（数字）、商户单号（如果有）。请以JSON格式返回：{"收款码":"收款码A","日期":"2024-01-15","金额":500.00,"商户单号":"12345678"}。如果图片中没有商户单号，请返回空字符串或不包含该字段。',
             },
             {
               type: 'image_url',
@@ -111,6 +124,7 @@ export class PaymentService {
           收款码: result.收款码 || '收款码A',
           日期: result.日期 || new Date().toISOString().split('T')[0],
           金额: parseFloat(result.金额) || 0,
+          商户单号: result.商户单号 || '',
         };
       }
 
@@ -119,6 +133,7 @@ export class PaymentService {
         收款码: '收款码A',
         日期: new Date().toISOString().split('T')[0],
         金额: 0,
+        商户单号: '',
       };
     } catch (error) {
       console.error('AI识别失败:', error);
@@ -128,6 +143,7 @@ export class PaymentService {
         收款码: '收款码A',
         日期: new Date().toISOString().split('T')[0],
         金额: 0,
+        商户单号: '',
       };
     }
   }
@@ -231,5 +247,47 @@ export class PaymentService {
     });
 
     return summary;
+  }
+
+  /**
+   * 获取今日所有记录（用于前端显示）
+   */
+  async getTodayRecords() {
+    const today = new Date().toISOString().split('T')[0];
+    return this.records.filter(r => r.日期 === today);
+  }
+
+  /**
+   * 删除记录
+   */
+  async deleteRecord(id: string) {
+    const index = this.records.findIndex(r => r.id === id);
+    if (index === -1) {
+      return { success: false, message: '记录不存在' };
+    }
+
+    this.records.splice(index, 1);
+    return { success: true, message: '记录已删除' };
+  }
+
+  /**
+   * 获取记录详情（包含图片URL）
+   */
+  async getRecordById(id: string) {
+    const record = this.records.find(r => r.id === id);
+    if (!record) {
+      return null;
+    }
+
+    // 重新生成图片URL（确保URL有效）
+    const imageUrl = await this.storage.generatePresignedUrl({
+      key: record.imageKey,
+      expireTime: 86400 * 30, // 30天有效期
+    });
+
+    return {
+      ...record,
+      imageUrl,
+    };
   }
 }
