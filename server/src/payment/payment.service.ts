@@ -290,4 +290,16 @@ export class PaymentService {
       imageUrl,
     };
   }
+
+  /**
+   * 获取所有记录（按日期降序）
+   */
+  async getAllRecords() {
+    // 按日期降序排序
+    const sortedRecords = [...this.records].sort((a, b) => {
+      return b.日期.localeCompare(a.日期);
+    });
+
+    return sortedRecords;
+  }
 }

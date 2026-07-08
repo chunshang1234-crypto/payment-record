@@ -96,4 +96,14 @@ export class PaymentController {
     
     return { code: 200, msg: 'success', data: summary };
   }
+
+  /**
+   * 获取所有记录
+   */
+  @Get('all-records')
+  async getAllRecords() {
+    const records = await this.paymentService.getAllRecords();
+    
+    return { code: 200, msg: 'success', data: records };
+  }
 }
